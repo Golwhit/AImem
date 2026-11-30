@@ -19,6 +19,7 @@ RATE = 0.2  # Each lesson changes the weights by a small, fixed amount.
 MAX_FUEL = 1000  # One fuel change is limited so the lab stays usable.
 MAX_STEP_BATCH = 50
 BOND_STRENGTHS = {"outgoing": (0.5, 0.0), "incoming": (0.0, 0.5), "both": (0.25, 0.25), "free": (0.0, 0.0)}  # These are the four equally likely starting outcomes.
+GROUP_SIZES = {"three-quark": 3, "four-quark": 4}  # Each pattern mode says how many quarks make one complete candidate.
 
 
 def fuel_amount(value):  # Check how much energy the experimenter supplied.
@@ -44,14 +45,15 @@ def empty_pattern():
     return {"bonds": {}, "groups": {}, "active": set(), "candidates": []}
 
 
-def pattern_round(pattern, seed, event_index, newest):
+def pattern_round(pattern, seed, event_index, newest, mode="three-quark"):
     attempts = []
+    size = GROUP_SIZES[mode]
 
     def choose(actor, partners, scope):
         if not partners:
             attempts.append({"quark": actor, "partner": None, "outcome": "alone", "result": "alone", "scope": scope})
             return None
-        chooser = random.Random(f"{seed}:three-quark:{event_index}:{scope}:{actor}")
+        chooser = random.Random(f"{seed}:{mode}:{event_index}:{scope}:{actor}")
         partner = chooser.choice(partners)
         outcome = chooser.choice(tuple(BOND_STRENGTHS))
         outgoing, incoming = BOND_STRENGTHS[outcome]
@@ -72,14 +74,14 @@ def pattern_round(pattern, seed, event_index, newest):
             continue
         group = pattern["groups"][actor]
         partners = [other for other in sorted(pattern["active"]) if other != actor and
-                    (other in group or len(group) + len(pattern["groups"][other]) <= 3)]
+                    (other in group or len(group) + len(pattern["groups"][other]) <= size)]
         partner = choose(actor, partners, "external")
         if partner is None or partner in group:
             continue
         merged = tuple(sorted(group + pattern["groups"][partner]))
         for member in merged:
             pattern["groups"][member] = merged
-        if len(merged) == 3:
+        if len(merged) == size:
             pattern["active"].difference_update(merged)
             for member in merged:
                 choose(member, [other for other in merged if other != member], "internal")
@@ -90,7 +92,8 @@ def pattern_round(pattern, seed, event_index, newest):
 def replay_pattern(world):
     seed = world.get("bond_seed")
     events = world["events"]
-    if not isinstance(seed, str) or not seed or not events or events[0]["stage"] != "spark":
+    mode = world.get("bond_mode")
+    if mode not in GROUP_SIZES or not isinstance(seed, str) or not seed or not events or events[0]["stage"] != "spark":
         raise ValueError("Invalid three-quark experiment")
     pattern = empty_pattern()
     quark_count = 0
@@ -106,9 +109,9 @@ def replay_pattern(world):
             quark_count += 1
         if stage in ("predict", "reveal", "measure", "reweight"):
             newest = quark_count - 1 if stage == "reveal" else None
-            expected = pattern_round(pattern, seed, index, newest)
+            expected = pattern_round(pattern, seed, index, newest, mode)
             if event.get("pattern_attempts") != expected:
-                raise ValueError("Invalid three-quark attempt history")
+                raise ValueError(f"Invalid {mode} attempt history")
         elif stage not in ("spark", "fuel"):
             raise ValueError("Invalid three-quark event")
     return pattern
@@ -121,7 +124,7 @@ def pattern_groups(pattern):
 
 
 def recorded_bonds(world):
-    if world and world.get("bond_mode") == "three-quark":
+    if world and world.get("bond_mode") in GROUP_SIZES:
         return replay_pattern(world)["bonds"]
     if world and world.get("bond_mode") not in (None, "legacy"):
         raise ValueError("Unknown universe bond mode")
@@ -202,10 +205,10 @@ def step(state, action, payload, pattern=None):  # Change one part of this tiny 
             raise ValueError("This universe has already sparked")  # Preserve what already happened.
         fuel = fuel_amount(payload.get("fuel"))  # The person chooses a finite starting energy.
         mode = payload.get("bond_mode", "legacy")
-        if mode not in ("legacy", "three-quark"):
+        if mode not in ("legacy", *GROUP_SIZES):
             raise ValueError("Unknown universe bond mode")
         state["universe"] = {"energy": fuel - 1, "phase": "predict", "previous": 1, "batch": 1, "position": 0, "weights": {"bias": 0.0, "link": 0.0}, "pending": None, "events": [{"stage": "spark", "bit": 1, "energy": fuel - 1}]}  # Spend one energy and create the first 1.
-        if mode == "three-quark":
+        if mode in GROUP_SIZES:
             state["universe"]["bond_mode"] = mode
             state["universe"]["bond_seed"] = secrets.token_hex(16)
         return state  # The first thing now exists.
@@ -218,7 +221,7 @@ def step(state, action, payload, pattern=None):  # Change one part of this tiny 
         return state  # The same universe can continue.
     if action != "step":  # Only the listed actions are understood.
         raise ValueError("Unknown universe action")  # Never silently invent an action.
-    if world.get("bond_mode") == "three-quark" and pattern is None:
+    if world.get("bond_mode") in GROUP_SIZES and pattern is None:
         pattern = replay_pattern(world)
     bonds = pattern["bonds"] if pattern is not None else recorded_bonds(world)
     is_reveal = world["phase"] == "reveal"
@@ -235,7 +238,10 @@ def step(state, action, payload, pattern=None):  # Change one part of this tiny 
         world["events"].append({"stage": "predict", "previous": world["previous"], "guess": guess, "probability": probability, "batch": world["batch"], "energy": world["energy"]})  # Show the guess before the answer.
         world["phase"] = "reveal"  # Next time, the seeder will reveal the answer.
     elif world["phase"] == "reveal":  # The seeder follows the pattern we chose for this experiment.
-        actual = world["position"] % 2  # Each pair is 0 followed by 1.
+        if pattern is None:  # Legacy runs keep the original alternating seeder.
+            actual = world["position"] % 2  # Each pair is 0 followed by 1.
+        else:  # Pattern runs draw each bit at random, repeatably from the run seed and position.
+            actual = random.Random(f'{world["bond_seed"]}:bit:{world["batch"]}:{world["position"]}').randrange(2)
         bond = new_bond(world) if pattern is None else None  # Older runs retain their original initial choice.
         world["pending"]["actual"] = actual  # Save the answer beside the earlier guess.
         event = {"stage": "reveal", "bit": actual, "batch": world["batch"], "pair": world["position"] // 2 + 1, "energy": world["energy"]}
@@ -273,7 +279,7 @@ def step(state, action, payload, pattern=None):  # Change one part of this tiny 
             newest = sum(event["stage"] in ("spark", "reveal") for event in world["events"]) - 1
             pattern["groups"][newest] = (newest,)
             pattern["active"].add(newest)
-        world["events"][-1]["pattern_attempts"] = pattern_round(pattern, world["bond_seed"], len(world["events"]) - 1, newest)
+        world["events"][-1]["pattern_attempts"] = pattern_round(pattern, world["bond_seed"], len(world["events"]) - 1, newest, world["bond_mode"])
     return state  # Return the changed universe so it can be saved.
 
 
@@ -398,7 +404,7 @@ def execute(action, payload, path=STATE_PATH):  # Load, change, and save exactly
             if type(count) is not int or not 1 <= count <= MAX_STEP_BATCH:
                 raise ValueError(f"Steps must be a whole number from 1 to {MAX_STEP_BATCH}")
             world = state["universe"]
-            pattern = replay_pattern(world) if world and world.get("bond_mode") == "three-quark" else None
+            pattern = replay_pattern(world) if world and world.get("bond_mode") in GROUP_SIZES else None
             for index in range(count):
                 if index and world["energy"] == 0 and world["phase"] == "predict":
                     break
@@ -409,7 +415,7 @@ def execute(action, payload, path=STATE_PATH):  # Load, change, and save exactly
             if action != "read":  # Reading alone never rewrites the universe.
                 write_json(path, state)  # Save the whole changed state atomically.
         world = state["universe"]
-        groups = pattern_groups(replay_pattern(world)) if world and world.get("bond_mode") == "three-quark" else None
+        groups = pattern_groups(replay_pattern(world)) if world and world.get("bond_mode") in GROUP_SIZES else None
         return {"state": state, "revision": revision(state), "experiments": list_archives(path), "connections": connections(state), "bonds": list(recorded_bonds(world).values()), "groups": groups}  # Show recorded bonds and candidate groups.
 
 

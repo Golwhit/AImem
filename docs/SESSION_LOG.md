@@ -4,6 +4,36 @@ Newest application checkpoint first. Entries map delivered versions to the
 session that produced them; historical conversation memory remains separate.
 See [versioning policy](VERSIONING.md) for bump and release rules.
 
+## 0.49.0 - 2026-11-29
+
+Session: `28c01cf3-de47-499d-a9f1-4db6b3099c04`
+Type: minor
+
+### Changes
+
+- Universe Lab runs three-quark groups by default and draws one card per unique
+  pattern with a repeat count (`pattern-signature.js`).
+- Reveal bits are random for pattern runs, seeded from the run seed, batch, and
+  position so replays match. Legacy runs keep the alternating seeder.
+- Word-start pattern experiment (`universe-lab/word_start_experiment.py`) and
+  the letter-assignment record are documented in `docs/FROM_SCRATCH.md`.
+- Neural context and correction changes in `neural_chat.py`,
+  `neural_correction.py`, and `neural_wide.py`.
+
+### Validation
+
+- `python3 -m unittest test_universe test_word_start_experiment`: pass.
+- `node --test pattern-signature.test.mjs pattern-experiment.test.mjs`: 6 pass.
+- `npx vite build` (Node 22): builds.
+- Known unrelated failure: `test_neural_context` expects context 129 to be
+  rejected; it is accepted. Neither file changed in this checkpoint.
+
+### Limitations
+
+- Pattern ceiling was measured with alternating bits; not re-measured with random bits.
+- Pattern results do not show learning. The word-start mapping is a calibrated
+  frequency match, not prediction.
+
 ## 0.48.1 - 2026-11-18
 
 Session: `28c01cf3-de47-499d-a9f1-4db6b3099c04`

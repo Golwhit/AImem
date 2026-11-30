@@ -50,59 +50,62 @@ class UniverseTests(unittest.TestCase):
                 execute("step", {"expected_revision": "stale", "steps": 20}, path)
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")), initial)
 
-    def test_three_quark_candidates_are_disjoint_and_freeze(self):
-        state = {"schema": 1, "universe": None}
-        with patch("universe.secrets.token_hex", return_value="pattern-test"):
-            step(state, "spark", {"fuel": 25, "bond_mode": "three-quark"})
-        for _ in range(96):
-            step(state, "step", {})
-        world = state["universe"]
-        pattern = replay_pattern(world)
-        groups = pattern_groups(pattern)
-        self.assertEqual(sorted(member for group in groups for member in group["members"]), list(range(1, 25)))
-        for group in groups:
-            members = group["members"]
-            self.assertLessEqual(len(members), 3)
-            self.assertEqual(group["complete"], len(members) == 3)
-            self.assertTrue(all(bond["partner"] in members for bond in pattern["bonds"].values()
-                                if bond["quark"] in members))
-            if group["complete"]:
-                history = [attempt for event in world["events"] for attempt in event.get("pattern_attempts", [])]
-                internal = [attempt for attempt in history if attempt["scope"] == "internal" and attempt["quark"] in members]
-                self.assertEqual([attempt["quark"] for attempt in internal], members)
-                self.assertTrue(all(attempt["partner"] in members for attempt in internal))
-                last = history.index(internal[-1])
-                self.assertTrue(all(attempt["quark"] not in members and attempt["partner"] not in members
-                                    for attempt in history[last + 1:]))
-        first = next(event for event in world["events"] if event["stage"] == "reveal")
-        self.assertEqual(first["pattern_attempts"][0]["result"], "alone")
-        self.assertEqual(first["pattern_attempts"][0]["quark"], 1)
+    def test_group_candidates_are_disjoint_and_freeze(self):
+        for mode, size in (("three-quark", 3), ("four-quark", 4)):
+            with self.subTest(mode=mode):
+                state = {"schema": 1, "universe": None}
+                with patch("universe.secrets.token_hex", return_value="pattern-test"):
+                    step(state, "spark", {"fuel": 25, "bond_mode": mode})
+                for _ in range(96):
+                    step(state, "step", {})
+                world = state["universe"]
+                pattern = replay_pattern(world)
+                groups = pattern_groups(pattern)
+                self.assertEqual(sorted(member for group in groups for member in group["members"]), list(range(1, 25)))
+                for group in groups:
+                    members = group["members"]
+                    self.assertLessEqual(len(members), size)
+                    self.assertEqual(group["complete"], len(members) == size)
+                    self.assertTrue(all(bond["partner"] in members for bond in pattern["bonds"].values()
+                                        if bond["quark"] in members))
+                    if group["complete"]:
+                        history = [attempt for event in world["events"] for attempt in event.get("pattern_attempts", [])]
+                        internal = [attempt for attempt in history if attempt["scope"] == "internal" and attempt["quark"] in members]
+                        self.assertEqual([attempt["quark"] for attempt in internal], members)
+                        self.assertTrue(all(attempt["partner"] in members for attempt in internal))
+                        last = history.index(internal[-1])
+                        self.assertTrue(all(attempt["quark"] not in members and attempt["partner"] not in members
+                                            for attempt in history[last + 1:]))
+                first = next(event for event in world["events"] if event["stage"] == "reveal")
+                self.assertEqual(first["pattern_attempts"][0]["result"], "alone")
+                self.assertEqual(first["pattern_attempts"][0]["quark"], 1)
 
-    def test_three_quark_save_replays_and_rejects_changed_attempts(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "state.json"
-            path.write_text('{"schema": 1, "universe": null}', encoding="utf-8")
-            def act(action, **payload):
-                current = execute("read", {}, path)
-                return execute(action, {"expected_revision": current["revision"], **payload}, path)
-            with patch("universe.secrets.token_hex", return_value="pattern-test"):
-                act("spark", fuel=10, bond_mode="three-quark")
-            for _ in range(12):
-                act("step")
-            saved = act("save", name="candidate")
-            identifier = saved["experiments"][0]["id"]
-            for _ in range(12):
-                expected = act("step")
-            act("reload", id=identifier, disposition="discard", confirm=True)
-            for _ in range(12):
-                replayed = act("step")
-            self.assertEqual(replayed["state"], expected["state"])
-            self.assertEqual(replayed["bonds"], expected["bonds"])
-            self.assertEqual(replayed["groups"], expected["groups"])
-            changed = replayed["state"]
-            changed["universe"]["events"][-1]["pattern_attempts"].append({"quark": 1})
-            with self.assertRaisesRegex(ValueError, "Invalid three-quark attempt history"):
-                connections(changed)
+    def test_group_save_replays_and_rejects_changed_attempts(self):
+        for mode in ("three-quark", "four-quark"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "state.json"
+                path.write_text('{"schema": 1, "universe": null}', encoding="utf-8")
+                def act(action, **payload):
+                    current = execute("read", {}, path)
+                    return execute(action, {"expected_revision": current["revision"], **payload}, path)
+                with patch("universe.secrets.token_hex", return_value="pattern-test"):
+                    act("spark", fuel=10, bond_mode=mode)
+                for _ in range(12):
+                    act("step")
+                saved = act("save", name="candidate")
+                identifier = saved["experiments"][0]["id"]
+                for _ in range(12):
+                    expected = act("step")
+                act("reload", id=identifier, disposition="discard", confirm=True)
+                for _ in range(12):
+                    replayed = act("step")
+                self.assertEqual(replayed["state"], expected["state"])
+                self.assertEqual(replayed["bonds"], expected["bonds"])
+                self.assertEqual(replayed["groups"], expected["groups"])
+                changed = replayed["state"]
+                changed["universe"]["events"][-1]["pattern_attempts"].append({"quark": 1})
+                with self.assertRaisesRegex(ValueError, f"Invalid {mode} attempt history"):
+                    connections(changed)
 
     def test_first_popout_is_always_free_and_second_chooses_it(self):
         state = {"schema": 1, "universe": None}

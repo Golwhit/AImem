@@ -5091,3 +5091,33 @@ This establishes a deliberately small, inspectable language-generation loop.
 The next work is to test how its output changes with varied, reviewed documents
 and to design evaluation before increasing model complexity. It is not evidence
 of semantic understanding or factual reliability.
+
+## Letter Assignment And Word-Start Experiments
+
+These experiments live in `universe-lab/` and are separate from the active chat
+model. They test whether quark patterns can carry letter information.
+
+- **Four-quark pattern counts:** at 10,000 pop-outs there were 2,500 candidates
+  and 649 distinct patterns. At one million pop-outs there were 250,000
+  candidates and 1,046 distinct patterns; the most common appeared 813 times.
+  Nearly all candidates had two `0`s and two `1`s.
+- **One pattern per letter:** word-initial frequencies came from the learning
+  split of the World English Bible and the Open American National Corpus (OANC).
+  All 52 case-sensitive letters were ranked and given distinct patterns. This
+  labeled only 15.5% of candidates and matched letter frequencies poorly.
+- **Many-to-one mapping:** a calibrated mapping labeled 99.99% of candidates at
+  one million pop-outs. `t` appeared 13.53% of the time against 13.69% in the
+  source frequencies. This matched the distribution but was not learned
+  prediction. Expected independent matching was about 5.54%, below always
+  guessing `t` at 13.69%.
+- **Preceding-word counts:** a count predictor scored 21.10% on 2,906,608
+  held-out word starts, against 13.73% for always guessing `t`. Encoding and
+  decoding through patterns gave identical answers by construction, so this
+  does not show that patterns improve prediction. The mapping used corpus-wide
+  initial frequencies that included the test text.
+- **Not implemented:** letter-to-letter bonds, word formation, physical
+  repulsion, and quark-based learning.
+
+The mapping and OANC archive stay private and outside Git. The user declared
+private use of both sources. That declaration is not legal clearance, and OANC
+terms should be checked before any broader use.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import PatternLab from './PatternLab';
+import PatternLab, { quarkPositions } from './PatternLab';
 import { bondColors } from './pattern-experiment';
 import './universe-lab.css';
 
@@ -68,14 +68,7 @@ function UniverseGraph({ events, recordedBonds }) {
   const mapRef = useRef(null);
   const [follow, setFollow] = useState(true);
   const bits = events.filter((event) => event.stage === 'spark' || event.stage === 'reveal');
-  const positions = bits.map((_, index) => {
-    if (index === 0) return { x: 0, y: 0 };
-    const noise = Math.sin(index * 127.1) * 43758.5453;
-    const variation = noise - Math.floor(noise) - 0.5;
-    const angle = index * Math.PI * (3 - Math.sqrt(5)) + variation * 0.24 / Math.sqrt(index);
-    const distance = 26 * Math.sqrt(index) + variation * 5;
-    return { x: distance * Math.cos(angle), y: distance * Math.sin(angle) };
-  });
+  const positions = quarkPositions(bits.length);
   const extent = Math.max(325, Math.ceil(26 * Math.sqrt(bits.length) + 32));
   const width = Math.max(775, extent * 2);
   const height = extent * 2;
@@ -220,6 +213,8 @@ export default function UniverseLab() {
   };
 
   const world = data?.state.universe;
+  const isGroupMode = world?.bond_mode === 'three-quark' || world?.bond_mode === 'four-quark';
+  const groupSize = world?.bond_mode === 'three-quark' ? 3 : 4;
   const events = world?.events || [];
   const canStep = world && (world.energy > 0 || world.phase !== 'predict');
   const fuelValue = Number(fuel);
@@ -237,7 +232,7 @@ export default function UniverseLab() {
     <p className="universe-eyebrow">A fresh experiment · quark stage</p>
     <h2>Universe Lab</h2>
     <p>Before the spark there is no bit in this experiment. The spark creates the first <strong>1</strong>.
-      Then our seeder makes <code>01 | 0101 | 010101 | …</code>, one pair more in each batch.</p>
+      Then our seeder reveals one bit at a time. Legacy runs alternate <code>01 | 0101 | …</code>; pattern runs draw each bit at random.</p>
     <p className="universe-note">This is a small rule we designed, not a claim that a real universe came from nothing.
       The seeder supplies the answers; the learner predicts them. This lab cannot change chat weights or memories.</p>
     <form className="universe-controls" onSubmit={(event) => {
@@ -321,9 +316,9 @@ export default function UniverseLab() {
           <h3>Quarks and their bonds</h3>
           <StepRunControls {...controls} />
         </div>
-        {world?.bond_mode === 'three-quark'
-          ? <p>Unfrozen pop-outs choose eligible partners, never the seeder. Groups cannot exceed three.
-            When three connect, each tries once within the group and the candidate freezes.
+        {isGroupMode
+          ? <p>Unfrozen pop-outs choose eligible partners, never the seeder. Groups cannot exceed {groupSize}.
+            When {groupSize} connect, each tries once within the group and the candidate freezes.
             Each direction, both directions, or no bond has a 25% chance; existing bonds stay unchanged.</p>
           : <p>The first pop-out starts free. On each step, every pop-out chooses another pop-out,
             never the seeder; each direction, both directions, or no bond has a 25% chance.
@@ -341,9 +336,9 @@ export default function UniverseLab() {
           <span><i style={{ background: '#ffb46f' }} />1 → 1</span>
           <span><i style={{ background: '#ffdc73' }} />Both ways</span>
         </div>
-        {Array.isArray(data.bonds) && (world?.bond_mode !== 'three-quark' || Array.isArray(data.groups))
-          ? world?.bond_mode === 'three-quark'
-            ? <PatternLab events={events} bonds={data.bonds} groups={data.groups} />
+        {Array.isArray(data.bonds) && (!isGroupMode || Array.isArray(data.groups))
+          ? isGroupMode
+            ? <PatternLab events={events} bonds={data.bonds} groups={data.groups} groupSize={groupSize} />
             : <UniverseGraph events={events} recordedBonds={data.bonds} />
           : <p role="alert">Refresh current state to load the updated bond graph.</p>}
       </section>

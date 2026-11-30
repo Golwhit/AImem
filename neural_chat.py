@@ -231,12 +231,14 @@ def load_selection(root: Path, record: dict) -> tuple[dict, NeuralModel | WordBa
         return record, restore_base(json.loads(raw)), None
     if record["model"] == CONVERSATION_MODEL:
         from neural_plasticity import PlasticityContext
+        from neural_wide import WideContext
 
         checkpoint = json.loads(raw)
         if record["arm"] != "conversation" or checkpoint.get("index") is not None:
             raise ValueError("Conversation checkpoint must be layer-free")
         validate_base_vocabulary(checkpoint["state"])
-        model = PlasticityContext.restore(checkpoint["state"])
+        restore_state = WideContext.restore if "architecture" in checkpoint["state"] else PlasticityContext.restore
+        model = restore_state(checkpoint["state"])
         return record, model, None
     model, index = restore(json.loads(raw))
     return record, model, index

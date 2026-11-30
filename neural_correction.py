@@ -111,6 +111,8 @@ def train_correction(root: Path, payload: dict) -> dict:
         active, _, _ = load_active(root)
         if active["model"] != CONVERSATION_MODEL or active["checkpoint_sha256"] != parent["checkpoint_sha256"]:
             raise ValueError("Active chat and permanent progress must match before correction training")
+        if active.get("architecture"):
+            raise ValueError("Correction training does not yet support the wide chat model; it is generation-only")
         previous = parent.get("approved_corrections", [])
         if any(item["sha256"] == review_hash and item["response_id"] == response["id"] for item in previous):
             learned = assess(model, [row], no_triple_repeat=True)["exact"] == 1
