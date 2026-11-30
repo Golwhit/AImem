@@ -4,6 +4,36 @@ Newest application checkpoint first. Entries map delivered versions to the
 session that produced them; historical conversation memory remains separate.
 See [versioning policy](VERSIONING.md) for bump and release rules.
 
+## 0.50.0 - 2026-11-29
+
+Session: `28c01cf3-de47-499d-a9f1-4db6b3099c04`
+Type: minor
+
+### Changes
+
+- Word-start held-out test (`universe-lab/word_start_experiment.py`) adds a
+  two-word backoff: a two-word context is used when it has at least two
+  training observations; otherwise the one-word predictor applies. Counts are
+  training-split only.
+- Unit tests in `universe-lab/test_word_start_experiment.py` cover the new
+  observation shape, the backoff threshold, and tokenization.
+
+### Validation
+
+- `python3 -m unittest -v test_word_start_experiment`: 3 pass.
+- Held-out four-quark run (2,625-pattern mapping): one-word vs backoff
+  prediction accuracy: Bible 21.21% -> 23.38% (always-`t` 16.45%); OANC
+  21.10% -> 23.09% (always-`t` 13.69%). Decoded-pattern check still passes for
+  the one-word predictor.
+
+### Limitations
+
+- Backoff figures are prediction accuracy only; they are not re-encoded
+  through patterns.
+- The mapping was fitted with frequencies that include the held-out text, as
+  noted in the report method. Bible and OANC use is a private-use declaration,
+  not legal clearance.
+
 ## 0.49.0 - 2026-11-29
 
 Session: `28c01cf3-de47-499d-a9f1-4db6b3099c04`

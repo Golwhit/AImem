@@ -60,14 +60,18 @@ def documents(bible_dir, oanc_path):
             yield "oanc", split(b"oanc-document:" + hashlib.sha256(raw).digest()), raw.decode("utf-8-sig")
 
 
+MIN_PAIR_COUNT = 2
+
+
 def observations(text):
     previous = None
+    before = None
     for match in WORD.finditer(text):
         word = match.group()
         initial = word[0]
         if initial in LETTERS and previous is not None:
-            yield previous, initial
-        previous = word.casefold()
+            yield previous, before, initial
+        before, previous = previous, word.casefold()
 
 
 def most_common(counts):
@@ -76,23 +80,31 @@ def most_common(counts):
 
 def train(docs):
     contexts = defaultdict(Counter)
+    pairs = defaultdict(Counter)
     initials = Counter()
     counts = Counter()
     for source, partition, text in docs:
         if partition != "train":
             continue
         counts[source + "_documents"] += 1
-        for context, letter in observations(text):
+        for context, before, letter in observations(text):
             contexts[context][letter] += 1
+            if before is not None:
+                pairs[(before, context)][letter] += 1
             initials[letter] += 1
             counts[source + "_observations"] += 1
     if not initials:
         raise ValueError("No training observations")
     predictions = {context: most_common(letters) for context, letters in contexts.items()}
-    return predictions, most_common(initials), counts
+    pair_predictions = {
+        pair: most_common(letters) for pair, letters in pairs.items() if sum(letters.values()) >= MIN_PAIR_COUNT
+    }
+    counts["unique_pairs"] = len(pairs)
+    counts["pairs_used"] = len(pair_predictions)
+    return predictions, pair_predictions, most_common(initials), counts
 
 
-def evaluate(docs, predictions, baseline, patterns):
+def evaluate(docs, predictions, pair_predictions, baseline, patterns):
     totals = defaultdict(Counter)
     inverse = {pattern: letter for letter, identities in patterns.items() for pattern in identities}
     used = defaultdict(set)
@@ -100,9 +112,13 @@ def evaluate(docs, predictions, baseline, patterns):
         if partition != "test":
             continue
         totals[source]["documents"] += 1
-        for context, actual in observations(text):
+        for context, before, actual in observations(text):
             known = context in predictions
             predicted = predictions.get(context, baseline)
+            pair = (before, context)
+            backoff = pair_predictions.get(pair, predicted) if before is not None else predicted
+            totals[source]["backoff_correct"] += actual == backoff
+            totals[source]["pair_known"] += pair in pair_predictions
             choices = patterns[predicted]
             index = int.from_bytes(hashlib.sha256(context.encode()).digest()[:8], "big") % len(choices)
             pattern = choices[index]
@@ -128,12 +144,12 @@ def main():
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     patterns = load_mapping(args.mapping)
-    predictions, baseline, train_counts = train(documents(args.bible_dir, args.oanc))
-    results = evaluate(documents(args.bible_dir, args.oanc), predictions, baseline, patterns)
+    predictions, pair_predictions, baseline, train_counts = train(documents(args.bible_dir, args.oanc))
+    results = evaluate(documents(args.bible_dir, args.oanc), predictions, pair_predictions, baseline, patterns)
     with args.oanc.open("rb") as file:
         oanc_hash = hashlib.file_digest(file, "sha256").hexdigest()
     report = {
-        "method": "Predict the next case-sensitive initial from the preceding case-folded word, using training counts; unseen contexts fall back to the training-set most frequent initial. Encode each prediction with one of its assigned four-quark patterns, selected deterministically from the context, then decode it. Documents split by content hash; Bible learning books split by book. The mapping was previously fitted using all OANC and Bible learning-split initial frequencies, including this test text: the evaluation is held out from predictor fitting, not independent of mapping construction.",
+        "method": "Predict the next case-sensitive initial from the preceding case-folded word, using training counts. When the two preceding case-folded words have at least two training observations, use that two-word context (backoff); otherwise use the one-word context, and unseen contexts fall back to the training-set most frequent initial. Backoff accuracy is reported separately; the decoded-pattern check covers the one-word predictor. Encode each one-word prediction with one of its assigned four-quark patterns, selected deterministically from the context, then decode it. Documents split by content hash; Bible learning books split by book. The mapping was previously fitted using all OANC and Bible learning-split initial frequencies, including this test text: the evaluation is held out from predictor fitting, not independent of mapping construction.",
         "data": {"bible": "World English Bible staged learning books only; Acts 3 and earlier development/locked books excluded",
                  "oanc_sha256": oanc_hash, "oanc_source": "https://anc.org/data/oanc/download/",
                  "mapping_sha256": hashlib.sha256(args.mapping.read_bytes()).hexdigest(),
